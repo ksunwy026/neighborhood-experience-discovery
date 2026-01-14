@@ -1,0 +1,234 @@
+
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Central Square Experience Discovery (WIP)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+  />
+
+  <style>
+    body { margin: 0; padding: 0; font-family: sans-serif; }
+    #map { height: 100vh; width: 100vw; }
+
+    #searchBox {
+      position: absolute;
+      top: 15px;
+      left: 15px;
+      z-index: 1000;
+      width: 260px;
+      padding: 8px;
+      font-size: 14px;
+    }
+
+    #isoControl {
+      position: absolute;
+      top: 15px;
+      right: 15px;
+      z-index: 1000;
+      background: white;
+      padding: 10px;
+      border-radius: 6px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.2);
+      font-size: 14px;
+    }
+
+    #itinerary {
+      position: absolute;
+      bottom: 20px;
+      left: 15px;
+      z-index: 1000;
+      background: white;
+      padding: 10px;
+      width: 280px;
+      max-height: 220px;
+      overflow-y: auto;
+      border-radius: 6px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.2);
+      font-size: 13px;
+    }
+
+    #itinerary h4 {
+      margin: 0 0 6px 0;
+      font-size: 14px;
+    }
+
+    .add-btn {
+      display: inline-block;
+      margin-top: 6px;
+      padding: 4px 6px;
+      background: #2b83ba;
+      color: white;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 12px;
+    }
+  </style>
+</head>
+
+<body>
+
+<input
+  id="searchBox"
+  type="text"
+  placeholder="Search for gifts, local, handmade…"
+/>
+
+<div id="isoControl">
+  <b>Walk time</b><br/>
+  <label><input type="radio" name="iso" value="5" checked> 5 min</label><br/>
+  <label><input type="radio" name="iso" value="10"> 10 min</label><br/>
+  <label><input type="radio" name="iso" value="15"> 15 min</label>
+</div>
+
+<div id="itinerary">
+  <h4>My Itinerary</h4>
+  <ul id="itineraryList"></ul>
+  <small>Copy & paste into Google Maps</small>
+</div>
+
+<div id="map"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<script>
+  // ---------------------------
+  // Map base
+  // ---------------------------
+  const map = L.map('map').setView([42.3655, -71.1038], 15);
+
+  L.tileLayer(
+    'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
+    { attribution: '&copy; OpenStreetMap contributors' }
+  ).addTo(map);
+
+  // ---------------------------
+  // State
+  // ---------------------------
+  let shopLayer;
+  let allShops;
+  let isoLayers = {};
+  let currentIso = null;
+
+  const itinerary = [];
+
+  function updateItinerary() {
+    const ul = document.getElementById("itineraryList");
+    ul.innerHTML = "";
+    itinerary.forEach(item => {
+      const li = document.createElement("li");
+      li.textContent = `${item.name}, ${item.address}`;
+      ul.appendChild(li);
+    });
+  }
+
+  function addToItinerary(name, address) {
+    itinerary.push({ name, address });
+    updateItinerary();
+  }
+
+  // ---------------------------
+  // Load shops
+  // ---------------------------
+  fetch("central_square_shops_searchable.geojson")
+    .then(res => res.json())
+    .then(data => {
+      allShops = data;
+
+      shopLayer = L.geoJSON(allShops, {
+        pointToLayer: (feature, latlng) =>
+          L.circleMarker(latlng, {
+            radius: 5,
+            fillColor: "#2b83ba",
+            color: "#2b83ba",
+            weight: 1,
+            fillOpacity: 0.9
+          }),
+
+        onEachFeature: (feature, layer) => {
+          const text = feature.properties.search_text || "";
+          const desc = text.substring(0, 60) + (text.length > 60 ? "…" : "");
+          const website = feature.properties.memberlink || "#";
+          const address = feature.properties.address || "";
+
+          layer.bindPopup(`
+            <b>${feature.properties.name}</b><br/>
+            <i>${desc}</i><br/>
+            <a href="${website}" target="_blank">Website</a><br/>
+            <div class="add-btn"
+              onclick='addToItinerary("${feature.properties.name}", "${address}")'>
+              Add to itinerary
+            </div>
+          `);
+        }
+      }).addTo(map);
+    });
+
+  // ---------------------------
+  // Load isochrones (3 fixed layers)
+  // ---------------------------
+  fetch("central_square_isochrones.geojson")
+    .then(res => res.json())
+    .then(data => {
+      const colors = {
+        5: "#2b83ba",
+        10: "#abdda4",
+        15: "#fdae61"
+      };
+
+      [5, 10, 15].forEach(min => {
+        isoLayers[min] = L.geoJSON(data, {
+          filter: f => Number(f.properties.minutes) === min,
+          style: {
+            color: colors[min],
+            fillColor: colors[min],
+            fillOpacity: 0.25,
+            weight: 2
+          }
+        });
+      });
+
+      currentIso = isoLayers[5];
+      currentIso.addTo(map);
+    });
+
+  // ---------------------------
+  // Isochrone toggle
+  // ---------------------------
+  document.querySelectorAll("input[name='iso']").forEach(radio => {
+    radio.addEventListener("change", e => {
+      const selected = parseInt(e.target.value);
+      if (currentIso) map.removeLayer(currentIso);
+      currentIso = isoLayers[selected];
+      currentIso.addTo(map);
+    });
+  });
+
+  // ---------------------------
+  // Search
+  // ---------------------------
+  document.getElementById("searchBox").addEventListener("input", e => {
+    const query = e.target.value.toLowerCase();
+    shopLayer.clearLayers();
+
+    if (query.length < 2) {
+      shopLayer.addData(allShops);
+      return;
+    }
+
+    shopLayer.addData(
+      allShops.features.filter(f =>
+        f.properties.search_text &&
+        f.properties.search_text.includes(query)
+      )
+    );
+  });
+</script>
+
+</body>
+</html>
+
